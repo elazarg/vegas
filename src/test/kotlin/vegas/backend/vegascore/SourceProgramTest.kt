@@ -158,6 +158,49 @@ class SourceProgramLeanTest : FreeSpec({
         VegasCore.check("Elaborated", source) shouldBe ""
     }
 
+    "the strategic Monty Hall and coordination payouts check on every completed play" {
+        val checks = buildString {
+            appendLine("namespace VegasElab.MontyHall")
+            appendLine("""
+                def door (index : Fin 3) : Val (.range 0 2) :=
+                  Subtype.mk (index.val : Int) (by have h := index.isLt; constructor <;> omega)
+
+                def paid (car pick goat : Fin 3) (move : Bool) :=
+                  program.terminalPayoffs.map fun (who, payout) =>
+                    (who, evalExpr payout
+                      (Env.cons (.success (door car)) (Env.cons (.success move)
+                        (Env.cons (.success (door goat)) (Env.cons (.success (door pick)) (Env.empty Val))))))
+            """.trimIndent())
+            for (car in 0..2) for (pick in 0..2) for (move in listOf(false, true)) {
+                val guestWins = (car != pick) == move
+                val guest = if (guestWins) 40 else 0
+                appendLine("example (goat : Fin 3) : paid $car $pick goat $move = " +
+                    "[(Player.Guest, $guest), (Player.Host, ${40 - guest})] := rfl")
+            }
+            appendLine("end VegasElab.MontyHall")
+            appendLine("""
+                namespace VegasElab.Coordination
+                def paid (alice bob : PublicationResult Bool) :=
+                  program.terminalPayoffs.map fun (who, payout) =>
+                    (who, evalExpr payout (Env.cons bob (Env.cons alice (Env.empty Val))))
+                example (alice bob : Bool) : paid (.success alice) (.success bob) =
+                    if alice && bob then [(Player.Alice, 16), (Player.Bob, 4)]
+                    else if !alice && !bob then [(Player.Alice, 4), (Player.Bob, 16)]
+                    else [(Player.Alice, 1), (Player.Bob, 1)] := by
+                  cases alice <;> cases bob <;> rfl
+                example (venue : Bool) : paid .failure (.success venue) =
+                    [(Player.Alice, 0), (Player.Bob, 20)] := by cases venue <;> rfl
+                example (venue : Bool) : paid (.success venue) .failure =
+                    [(Player.Alice, 20), (Player.Bob, 0)] := by cases venue <;> rfl
+                example : paid .failure .failure = [(Player.Alice, 0), (Player.Bob, 0)] := rfl
+                end VegasElab.Coordination
+            """.trimIndent())
+        }
+        val source = "import Vegas.Source.Semantics\n" + CORE_PRELUDE + "\n" +
+            elaborate("MontyHall") + "\n" + elaborate("Coordination") + "\n" + checks
+        VegasCore.check("StrategicPayouts", source) shouldBe ""
+    }
+
     "the emitted guard rejects bids above the arithmetic limit" {
         val ir = compileToIR(inlineMacros(parseCode("""
             type bid = {0..2}
